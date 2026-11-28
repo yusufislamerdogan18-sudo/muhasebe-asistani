@@ -30,10 +30,23 @@ _ONEKLER = ["GELEN EFT", "EFT GIDEN", "GIDEN EFT", "HAVALE GELEN", "FAST GELEN",
 _KANAL_KELIMELERI = {"EFT", "HAVALE", "FAST", "GELEN", "GIDEN", "0"}
 
 
+def _tutar_kelimesi(tutar: float) -> str:
+    """Tutarın büyüklük sınıfı: banka masrafı 50 TL olur, 22.000 TL olmaz."""
+    x = abs(tutar)
+    if x < 100:
+        return "TUTARCOKKUCUK"
+    if x < 1_000:
+        return "TUTARKUCUK"
+    if x < 10_000:
+        return "TUTARORTA"
+    return "TUTARBUYUK"
+
+
 def _girdi(aciklama: str, tutar: float) -> str:
-    """Modele verilen metin: kanal kelimeleri atılmış açıklama + yön bilgisi."""
+    """Modele verilen metin: kanal kelimeleri atılmış açıklama + yön + tutar büyüklüğü."""
     kelimeler = [k for k in normalize(aciklama).split() if k not in _KANAL_KELIMELERI]
-    return " ".join(kelimeler) + (" YONGIRIS" if tutar > 0 else " YONCIKIS")
+    yon_kelimesi = "YONGIRIS" if tutar > 0 else "YONCIKIS"
+    return " ".join(kelimeler + [yon_kelimesi, _tutar_kelimesi(tutar)])
 
 
 def karsi_taraf(aciklama: str) -> str:
@@ -103,7 +116,7 @@ class Siniflandirici:
         for j, deger in zip(satir.indices, satir.data):
             if j < n_kelime:
                 kelime = self._kelimeler[j]
-                if "yon" in kelime or kelime == "0":
+                if kelime.startswith(("yon", "tutar")) or " yon" in kelime or " tutar" in kelime or kelime == "0":
                     continue
                 katkilar.append((katsayi[j] * deger, kelime))
         katkilar = [k for k in sorted(katkilar, reverse=True) if k[0] > 0][:2]

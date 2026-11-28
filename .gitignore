@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.streamlit/secrets.toml
+
+# Yerel çalışma dosyaları (depoya girmez)
+.claude/
+research_notes/
+mukellef-masasi.html

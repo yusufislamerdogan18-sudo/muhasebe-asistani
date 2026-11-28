@@ -1,0 +1,7 @@
+[server]
+# Açılışta e-posta sorusunu ve otomatik tarayıcı açmayı kapatır (baslat.bat tarayıcıyı kendisi açar)
+headless = true
+port = 8501
+
+[browser]
+gatherUsageStats = false

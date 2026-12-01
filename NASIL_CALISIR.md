@@ -82,6 +82,33 @@ Alış faturasında gider hesabı kalem adlarından seçilir: reklam → 760, hi
 
 Eşik (%55) bu iki ölçü arasındaki dengeyi ayarlar: yükseltirsen daha az hata ama daha çok soru olur.
 
+## 7. Kalıcı hafıza (`hafiza.py`)
+
+Müşteri cevapları ve müşavir düzeltmeleri `veri/hafiza.json` dosyasına yazılır. Uygulama açılırken model önce
+geçmiş aylarla eğitilir, sonra bu dosyadaki cevaplarla güncellenir.
+
+Önemli bir ayrıntı: **"İlk tahmin" doğruluğu hafızasız modelle ölçülür.** Yoksa demo kısayoluyla doğru cevapları
+verip uygulamayı yeniden açtığında model cevap anahtarını "ezberlemiş" olur ve doğruluk yapay olarak %100 çıkar.
+Buna veri sızıntısı (data leakage) denir; mülakatta anlatılabilecek iyi bir örnektir.
+
+## 8. Beyanname öncesi kontroller (`kontrol.py`)
+
+- **KDV özeti:** Satış faturalarındaki KDV "hesaplanan KDV" (391), alış faturalarındaki "indirilecek KDV" (191)
+  olur. Fark pozitifse ödenecek, negatifse sonraki aya devreden KDV'dir. Faturalar tarihlerine göre aylara ayrılır.
+- **Bankayla karşılaştırma:** Bir ayın KDV'si izleyen ay ödenir. Kod, izleyen ayın banka hareketlerinde "KDV"
+  geçen vergi ödemelerini toplayıp hesaplananla karşılaştırır. Fark tek başına hata değildir (devreden KDV,
+  yüklenmemiş fatura, tevkifat), ama muhasebecinin bakması gereken bir işarettir.
+- **Ba-Bs:** Aynı firmayla bir ayda KDV hariç 5.000 TL ve üzeri alışlar Form Ba'da, satışlar Form Bs'de bildirilir.
+  Kod faturaları ay + form + karşı taraf VKN'sine göre gruplar ve eşiği aşanları listeler.
+- **Bulgular:** Kontrol hanesi tutmayan VKN, aynı numaralı iki fatura, matrah + KDV ≠ toplam, cevap bekleyen
+  hareketler, ödemesi görünmeyen faturalar ve faturası eşleşmeyen tedarikçi ödemeleri.
+
+## 9. Müşteri raporu (`rapor.py`)
+
+Aynı veriden işletme sahibine aylık özet çıkar: giriş/çıkış, türlere göre dağılım, ay içi birikimli nakit akışı
+ve en büyük giderler. Özet metni karşı taraf adı içermez (gizlilik). Fikir şu: muhasebeci ek iş yapmadan
+müşterisine "katma değer" sunabilir ve bu, ücret pazarlığında elini güçlendirir.
+
 ## Mülakatta sorulabilecekler
 
 - *Neden önce kural, sonra model?* Kurallar kesin ve açıklanabilir; modele yalnızca kuralların çözemediği

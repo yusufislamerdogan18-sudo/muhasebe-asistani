@@ -2,6 +2,8 @@
 # Açılışta e-posta sorusunu ve otomatik tarayıcı açmayı kapatır (baslat.bat tarayıcıyı kendisi açar)
 headless = true
 port = 8501
+# Yalnızca bu bilgisayardan erişilsin (aynı ağdaki başka cihazlar açamasın)
+address = "localhost"
 
 [browser]
 gatherUsageStats = false

@@ -40,6 +40,16 @@ Her hareket için dört adım sırayla denenir:
 Model %55'ten az eminse hareket müşteriye sorulur. Onaylanan hareketlerden borç/alacak dengeli yevmiye fişleri
 üretilir ve Excel'e aktarılır. Ayrıntılar: [NASIL_CALISIR.md](NASIL_CALISIR.md).
 
+Bunlara ek olarak:
+
+- **Kalıcı hafıza:** Müşteri cevapları ve müşavir düzeltmeleri `veri/hafiza.json` dosyasına kaydedilir; uygulama
+  kapanıp açılınca model bunları hatırlar.
+- **Beyanname öncesi kontroller:** Faturalardan aylık KDV özeti (hesaplanan − indirilecek), bankadan ödenen KDV ile
+  karşılaştırma, Ba-Bs bildirimine girecek firmalar (aylık KDV hariç 5.000 TL ve üzeri) ve tutarsızlık bulguları
+  (hatalı VKN, mükerrer fatura, faturası eşleşmeyen ödemeler).
+- **Müşteri raporu:** İşletme sahibine aylık özet: para nereye gitti, nereden geldi, ay içi nakit akışı, en büyük
+  giderler ve WhatsApp/e-postaya yapıştırılabilir özet metni.
+
 ## Çalıştırma
 
 Python 3.10 veya üstü gerekir.
@@ -72,6 +82,9 @@ asistan/
   fis.py                Yevmiye fişi üretimi
   soru.py               Müşteriye gönderilen soru metni
   olcum.py              Doğruluk ölçümü
+  hafiza.py             Öğrenilen cevapların kalıcı kaydı
+  kontrol.py            KDV özeti, Ba-Bs listesi ve tutarsızlık bulguları
+  rapor.py              Müşteriye aylık özet rapor
 tests/                  Otomatik testler
 veri/ornek/             Üretilen örnek veri (uygulama ilk açılışta oluşturur)
 ```

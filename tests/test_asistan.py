@@ -90,6 +90,61 @@ def test_soru_butonlari():
     assert "BURAK" not in soru.soru_metni(pd.Timestamp("2026-11-30"), -30000).upper()
 
 
+def _gorunum(hareketler, anahtar):
+    """Uygulamanın görünüm tablosunun benzeri: doğru türler + fatura bilgisi."""
+    return hareketler.assign(nihai=anahtar["kategori"].values, durum="Otomatik", kaynak="model", fatura_no="")
+
+
+def test_hafiza_kaydet_yukle(tmp_path):
+    from asistan import hafiza
+    yol = tmp_path / "hafiza.json"
+    assert hafiza.yukle(yol) == []
+    hafiza.ekle(yol, [("FAST BURAK ÇELİK", -30_000, "MAAS")])
+    hafiza.ekle(yol, [("FAST BURAK ÇELİK", -30_000, "ORTAK"), ("FAST DENİZ ÖZ", -10_000, "ORTAK")])
+    kayitli = hafiza.yukle(yol)
+    assert len(kayitli) == 2                                  # aynı satır tekrar eklenmez
+    assert ("FAST BURAK ÇELİK", -30_000.0, "ORTAK") in kayitli  # son cevap geçerli
+    yol.write_text("bozuk {", encoding="utf-8")
+    assert hafiza.yukle(yol) == []                            # bozuk dosya çökertmez
+    hafiza.sifirla(yol)
+    assert not yol.exists()
+
+
+def test_kdv_ozeti_ve_babs(veri):
+    from asistan import kontrol
+    _, hareketler, faturalar, anahtar = veri
+    vkn = sentetik.SIRKET["vkn"]
+    ozet = kontrol.kdv_ozeti(faturalar, vkn)
+    alis_kdv = sum(f.kdv for f in faturalar if f.alis_mi(vkn))
+    satis_kdv = sum(f.kdv for f in faturalar if not f.alis_mi(vkn))
+    assert ozet["İndirilecek KDV"].sum() == pytest.approx(alis_kdv)
+    assert ozet["Hesaplanan KDV"].sum() == pytest.approx(satis_kdv)
+    assert ((ozet["Ödenecek KDV"] == 0) | (ozet["Devreden KDV"] == 0)).all()
+
+    babs = kontrol.babs_listesi(faturalar, vkn)
+    assert (babs["KDV hariç tutar"] >= kontrol.BABS_ESIGI).all()
+    assert set(babs["Form"]) <= {"Ba (alış)", "Bs (satış)"}
+    # Eşiği yükseltince liste küçülmeli
+    assert len(kontrol.babs_listesi(faturalar, vkn, esik=1e9)) == 0
+
+    bulgular = kontrol.bulgular(faturalar, vkn, _gorunum(hareketler, anahtar))
+    assert bulgular and all(b["seviye"] in {"uyari", "bilgi", "tamam"} for b in bulgular)
+
+
+def test_musteri_raporu(veri):
+    from asistan import rapor
+    _, hareketler, _, anahtar = veri
+    df = _gorunum(hareketler, anahtar)
+    ozet = rapor.nakit_ozeti(df)
+    assert ozet["giris"] - ozet["cikis"] == pytest.approx(df["tutar"].sum())
+    gider = rapor.dagilim(df, "cikis")
+    assert gider["Tutar"].sum() == pytest.approx(ozet["cikis"])
+    assert list(gider["Tutar"]) == sorted(gider["Tutar"], reverse=True)
+    assert rapor.gunluk_akis(df)["Dönem içi net"].iloc[-1] == pytest.approx(ozet["net"])
+    metin = rapor.ozet_metni("Örnek Gıda", rapor.donem(df), ozet, gider, 1234.5)
+    assert "Kasım 2026" in metin and "1.234,50" in metin
+
+
 def test_cevaptan_ogrenme(veri):
     gecmis, hareketler, faturalar, _ = veri
     sinif = Siniflandirici()

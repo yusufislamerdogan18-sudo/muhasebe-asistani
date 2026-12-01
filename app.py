@@ -8,17 +8,19 @@ import html
 from io import BytesIO
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from asistan import banka, efatura, fis, olcum, sentetik, soru
+from asistan import banka, efatura, fis, hafiza, kontrol, olcum, rapor, sentetik, soru
 from asistan.kategoriler import KATEGORILER, kategori_adi, kisa_ad
-from asistan.metin import tl
+from asistan.metin import tl, tl_kisa
 from asistan.oneri import KAYNAK_ADLARI
 from asistan.tahmin import Siniflandirici
 
 KOK = Path(__file__).parent
 ORNEK = KOK / "veri" / "ornek"
+HAFIZA = KOK / "veri" / "hafiza.json"  # Öğrenilen cevaplar; uygulama kapansa da kalır
 DAKIKA_PER_HAREKET = 1.0  # Bir hareketi elle kaydetmenin ortalama süresi (varsayım)
 
 st.set_page_config(page_title="Muhasebe Kayıt Asistanı", layout="wide")
@@ -48,16 +50,34 @@ def ornek_veri():
     return gecmis, hareketler, faturalar, anahtar, sentetik.SIRKET["vkn"]
 
 
-def baslat(gecmis, hareketler, faturalar, anahtar, vkn, aciklama):
-    s.sinif = Siniflandirici()
-    if gecmis is not None and len(gecmis):
-        s.sinif.egit(gecmis)
+def temel_model() -> Siniflandirici:
+    sinif = Siniflandirici()
+    if s.gecmis is not None and len(s.gecmis):
+        sinif.egit(s.gecmis)
+    return sinif
+
+
+def baslat(gecmis, hareketler, faturalar, anahtar, vkn, aciklama, sirket=""):
+    s.gecmis = gecmis
     s.hareketler, s.faturalar, s.anahtar, s.vkn = hareketler, faturalar, anahtar, vkn
-    s.veri_aciklama = aciklama
+    s.veri_aciklama, s.sirket = aciklama, sirket or "Şirketiniz"
     s.manuel, s.cevaplar, s.sohbet = {}, {}, []
     s.surum = 0
-    s.oneriler = hesapla()
-    s.ilk_oneriler = s.oneriler.copy()
+    s.sinif = temel_model()
+    # İlk tahmin hafızasız modelle yapılır: doğruluk ölçümü önceki cevaplardan etkilenmesin
+    s.ilk_oneriler = hesapla()
+    kayitli = hafiza.yukle(HAFIZA)
+    if kayitli:
+        s.sinif.ogren(kayitli)
+        s.oneriler = hesapla()
+    else:
+        s.oneriler = s.ilk_oneriler.copy()
+
+
+def ogret(ornekler) -> None:
+    """Modeli günceller ve öğrenileni dosyaya yazar."""
+    s.sinif.ogren(ornekler)
+    hafiza.ekle(HAFIZA, ornekler)
 
 
 def hesapla() -> pd.DataFrame:
@@ -90,7 +110,7 @@ def cevapla(satir, kategori: str) -> None:
     s.cevaplar[satir["sira"]] = kategori
     s.sohbet.append((soru.soru_metni(satir["tarih"], satir["tutar"]), kategori_adi(kategori)))
     once = (gorunum()["durum"] == "Sorulacak").sum()
-    s.sinif.ogren([(satir["aciklama"], satir["tutar"], kategori)])
+    ogret([(satir["aciklama"], float(satir["tutar"]), kategori)])
     s.oneriler = hesapla()
     sonra = (gorunum()["durum"] == "Sorulacak").sum()
     if once - sonra > 1:
@@ -103,10 +123,12 @@ with st.sidebar:
     kaynak = st.radio("Veri kaynağı", ["Örnek veri (sentetik)", "Kendi dosyalarım"])
     if kaynak.startswith("Örnek"):
         if "hareketler" not in s or st.button("Örnek veriyi baştan yükle"):
-            baslat(*ornek_veri(), aciklama="Örnek veri: Örnek Gıda Ticaret Ltd. Şti., Kasım 2026 (sentetik)")
+            baslat(*ornek_veri(), aciklama="Örnek veri: Örnek Gıda Ticaret Ltd. Şti., Kasım 2026 (sentetik)",
+                   sirket=sentetik.SIRKET["ad"])
         st.caption("Bütün isimler, numaralar ve tutarlar uydurmadır. Model Ağustos–Ekim hareketleriyle "
                    "eğitildi, Kasım hareketleri için öneri üretiyor.")
     else:
+        sirket_adi = st.text_input("Şirket adı", help="Müşteri raporunda görünür.")
         vkn = st.text_input("Şirketin VKN'si", help="Faturalarda alıcı bu VKN ise alış faturası sayılır.")
         banka_dosya = st.file_uploader("Bu ayın banka hareketleri", type=["xlsx", "xls", "csv"])
         xmls = st.file_uploader("e-Fatura XML'leri", type=["xml"], accept_multiple_files=True)
@@ -117,9 +139,24 @@ with st.sidebar:
                 gecmis = banka.oku(gecmis_dosya, etiketli=True) if gecmis_dosya else ornek_veri()[0]
                 faturalar = [efatura.oku(x.getvalue()) for x in xmls or []]
                 baslat(gecmis, banka.oku(banka_dosya), faturalar, None, vkn.strip(),
-                       aciklama=f"Yüklenen dosya: {banka_dosya.name}")
+                       aciklama=f"Yüklenen dosya: {banka_dosya.name}", sirket=sirket_adi.strip())
             except Exception as e:  # Kullanıcıya anlaşılır hata göster
                 st.error(f"Dosya okunamadı: {e}")
+    st.divider()
+    st.subheader("Hafıza")
+    ogrenilen = len(hafiza.yukle(HAFIZA))
+    st.caption(f"{ogrenilen} öğrenilmiş cevap kayıtlı. Uygulama kapanıp açılsa da korunur.")
+    if ogrenilen:
+        with st.popover("Öğrenilenleri sıfırla"):
+            st.write("Müşteri cevapları ve düzeltmelerden öğrenilen her şey silinir. Bu geri alınamaz.")
+            if st.button("Evet, sıfırla", type="primary"):
+                hafiza.sifirla(HAFIZA)
+                s.sinif = temel_model()
+                s.manuel, s.cevaplar, s.sohbet = {}, {}, []
+                s.oneriler = hesapla()
+                s.surum += 1
+                s.bilgi = "Hafıza sıfırlandı. Model yalnızca geçmiş kayıtlarla çalışıyor."
+                st.rerun()
     st.divider()
     st.caption("YBS öğrenci projesi · prototip. Gerçek müşteri verisi yüklemeyin.")
 
@@ -142,7 +179,8 @@ if "bilgi" in s:
     st.success(s.pop("bilgi"))
 
 # st.tabs her cevaptan sonra ilk sekmeye döndüğü için seçimi hatırlayan bir menü kullanılıyor.
-SAYFALAR = ["Kayıt önerileri", "Müşteriye sor", "Faturalar", "Yevmiye fişleri", "Doğruluk", "Nasıl çalışır?"]
+SAYFALAR = ["Kayıt önerileri", "Müşteriye sor", "Faturalar", "Yevmiye fişleri", "Kontroller",
+            "Müşteri raporu", "Doğruluk", "Nasıl çalışır?"]
 sayfa = st.radio("Bölüm", SAYFALAR, horizontal=True, key="sayfa", label_visibility="collapsed",
                  format_func=lambda p: f"{p} ({sorulacak})" if p == "Müşteriye sor" else p)
 st.divider()
@@ -188,7 +226,7 @@ if sayfa == "Kayıt önerileri":
             kat = ETIKETTEN[r["Kayıt"]]
             s.manuel[int(r["sira"])] = kat
             ornekler.append((r["Açıklama"], float(r["Tutar"]), kat))
-        s.sinif.ogren(ornekler)
+        ogret(ornekler)
         s.oneriler = hesapla()
         s.surum += 1
         s.bilgi = f"{len(ornekler)} düzeltme kaydedildi. Benzer hareketler yeniden tahmin edildi."
@@ -210,7 +248,7 @@ if sayfa == "Müşteriye sor":
                 s.cevaplar[r["sira"]] = kat
                 s.sohbet.append((soru.soru_metni(r["tarih"], r["tutar"]), kategori_adi(kat)))
                 ornekler.append((r["aciklama"], r["tutar"], kat))
-            s.sinif.ogren(ornekler)
+            ogret(ornekler)
             s.oneriler = hesapla()
             st.rerun()
     if bekleyen.empty:
@@ -281,6 +319,97 @@ if sayfa == "Yevmiye fişleri":
         yevmiye.to_excel(tampon, index=False)
         st.download_button("Excel olarak indir", tampon.getvalue(), "yevmiye_fisleri.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+# ---------------------------------------------------------------- Kontroller
+def tl_tablo(tablo: pd.DataFrame, sutunlar: list[str]) -> pd.DataFrame:
+    """Tutar sütunlarını Türkçe biçimde (1.234,56) gösterir."""
+    kopya = tablo.copy()
+    for c in sutunlar:
+        kopya[c] = kopya[c].map(tl)
+    return kopya
+
+
+if sayfa == "Kontroller":
+    st.write("Beyanname öncesi ön kontroller. Yalnızca yüklenen e-faturalara ve banka hareketlerine bakar; "
+             "muhasebe programındaki diğer kayıtları (kağıt faturalar, devreden KDV) görmez.")
+    for b in kontrol.bulgular(s.faturalar, s.vkn, df):
+        goster = {"uyari": st.warning, "bilgi": st.info, "tamam": st.success}[b["seviye"]]
+        goster(f"**{b['baslik']}**  \n{b['ayrinti']}")
+
+    if not s.faturalar:
+        st.info("KDV ve Ba-Bs kontrolleri için e-fatura yükleyin.")
+    else:
+        st.subheader("KDV özeti")
+        ozet = kontrol.kdv_ozeti(s.faturalar, s.vkn)
+        tutar_sutunlari = [c for c in ozet.columns if c not in ("ay", "Dönem")]
+        st.dataframe(tl_tablo(ozet.drop(columns="ay"), tutar_sutunlari), hide_index=True, use_container_width=True)
+        st.caption("Ödenecek KDV = Hesaplanan KDV (satışlar, 391) − İndirilecek KDV (alışlar, 191). "
+                   "Fatura tarihine göre gruplanır; önceki aydan devreden KDV hesaba katılmaz.")
+
+        karsilastirma = kontrol.kdv_karsilastir(ozet, df)
+        if not karsilastirma.empty:
+            st.subheader("Bankadan ödenen KDV ile karşılaştırma")
+            st.dataframe(tl_tablo(karsilastirma, ["Faturalardan hesaplanan", "Bankadan ödenen", "Fark"]),
+                         hide_index=True, use_container_width=True)
+            st.caption("Fark çıkması tek başına hata değildir: yüklenmemiş faturalar, devreden KDV ya da tevkifat "
+                       "farka yol açar. Büyük farklar beyannameden önce incelenmeli.")
+
+        st.subheader("Ba-Bs bildirimi")
+        st.write(f"Aynı firmayla bir ayda KDV hariç {tl(kontrol.BABS_ESIGI)} TL ve üzeri alışlar Form Ba'da, "
+                 "satışlar Form Bs'de bildirilir. Son gün izleyen ayın sonudur.")
+        babs = kontrol.babs_listesi(s.faturalar, s.vkn)
+        if babs.empty:
+            st.success("Bildirim sınırını aşan firma yok.")
+        else:
+            st.dataframe(tl_tablo(babs, ["KDV hariç tutar"]), hide_index=True, use_container_width=True)
+        st.caption("Eşik genel kuraldır; güncel tutarı GİB duyurularından kontrol edin.")
+
+# ---------------------------------------------------------------- Müşteri raporu
+if sayfa == "Müşteri raporu":
+    donem_adi = rapor.donem(df)
+    st.subheader(f"{s.sirket} · {donem_adi}")
+    st.caption("İşletme sahibine gönderilecek aylık özet. Aynı veriden üretilir; muhasebeciye ek iş çıkarmaz.")
+    nakit = rapor.nakit_ozeti(df)
+    n1, n2 = st.columns(2)
+    n3, n4 = st.columns(2)
+    n1.metric("Giren (TL)", tl_kisa(nakit["giris"]), help=f"{tl(nakit['giris'])} TL")
+    n2.metric("Çıkan (TL)", tl_kisa(nakit["cikis"]), help=f"{tl(nakit['cikis'])} TL")
+    n3.metric("Net akış (TL)", ("+" if nakit["net"] >= 0 else "") + tl_kisa(nakit["net"]),
+              help=f"{tl(nakit['net'])} TL")
+    n4.metric("Hareket sayısı", nakit["hareket"])
+
+    def yatay_cubuk(tablo: pd.DataFrame, renk: str):
+        """En büyükten küçüğe sıralı, etiketleri kesilmeyen yatay çubuk grafik."""
+        return (alt.Chart(tablo).mark_bar(color=renk, cornerRadiusEnd=3)
+                .encode(x=alt.X("Tutar:Q", title="TL", axis=alt.Axis(format=",.0f")),
+                        y=alt.Y("Tür:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+                        tooltip=["Tür", alt.Tooltip("Tutar:Q", format=",.2f")])
+                .properties(height=alt.Step(26)))
+
+    gider = rapor.dagilim(df, "cikis")
+    sol, sag = st.columns(2)
+    with sol:
+        st.markdown("**Para nereye gitti?**")
+        st.altair_chart(yatay_cubuk(gider, "#C0504D"), use_container_width=True)
+    with sag:
+        st.markdown("**Para nereden geldi?**")
+        st.altair_chart(yatay_cubuk(rapor.dagilim(df, "giris"), "#4F8A5B"), use_container_width=True)
+
+    st.markdown("**Ay içinde nakit akışı** (ay başına göre birikimli net)")
+    st.line_chart(rapor.gunluk_akis(df)[["Dönem içi net"]], height=260)
+
+    st.markdown("**En büyük 5 gider**")
+    st.dataframe(tl_tablo(rapor.en_buyuk_giderler(df), ["Tutar"]), hide_index=True, use_container_width=True)
+
+    odenecek = None
+    if s.faturalar:
+        kdv = kontrol.kdv_ozeti(s.faturalar, s.vkn)
+        if not kdv.empty:
+            odenecek = float(kdv["Ödenecek KDV"].iloc[-1])
+    st.markdown("**Müşteriye gönderilecek özet**")
+    st.text_area("Özet metni", rapor.ozet_metni(s.sirket, donem_adi, nakit, gider, odenecek),
+                 height=300, label_visibility="collapsed")
+    st.caption("WhatsApp ya da e-postaya kopyalanabilir. Karşı taraf adları gizlilik için metne eklenmez.")
 
 # ---------------------------------------------------------------- Doğruluk
 if sayfa == "Doğruluk":

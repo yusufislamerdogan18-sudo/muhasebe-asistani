@@ -145,6 +145,39 @@ def test_musteri_raporu(veri):
     assert "Kasım 2026" in metin and "1.234,50" in metin
 
 
+def test_nakit_tahmini(veri):
+    from asistan import nakit_tahmini as nt
+    gecmis, hareketler, _, anahtar = veri
+    df = nt.birlestir(gecmis, _gorunum(hareketler, anahtar))
+    t = nt.tahmin_et(df)
+    assert t["hedef_ay"] == "2026-12"
+    assert t["kullanilan_aylar"] == ["2026-09", "2026-10", "2026-11"]
+    kalemler = t["kalemler"].set_index("kategori")
+    # Kira her ay 45.000 TL: sabit gider olarak tam tahmin edilmeli
+    assert kalemler.loc["KIRA", "Tahmin"] == pytest.approx(-45_000)
+    assert kalemler.loc["KIRA", "Güven"] == "Yüksek"
+    # Kötü senaryo her zaman iyi senaryodan kötü (ya da eşit) olmalı
+    assert (kalemler["Kötü senaryo"] <= kalemler["İyi senaryo"]).all()
+    assert t["net"] == pytest.approx(t["giris"] - t["cikis"])
+
+    egri = nt.bakiye_egrisi(t, 100_000)
+    assert len(egri) == 31  # Aralık'ın her günü
+    assert egri["Tahmini bakiye"].iloc[-1] == pytest.approx(100_000 + t["net"])
+
+    test = nt.geriye_donuk_test(df)
+    assert test["ay"] == "2026-11"
+    assert test["tablo"].set_index("Tür").loc["Kira ödemesi", "Fark"] == pytest.approx(0)
+
+
+def test_nakit_tahmini_az_veri():
+    from asistan import nakit_tahmini as nt
+    tek_ay = pd.DataFrame({"tarih": pd.to_datetime(["2026-11-05"]), "aciklama": ["KIRA"],
+                           "tutar": [-45_000.0], "kategori": ["KIRA"]})
+    with pytest.raises(ValueError):
+        nt.tahmin_et(tek_ay)
+    assert nt.geriye_donuk_test(tek_ay) is None
+
+
 def test_cevaptan_ogrenme(veri):
     gecmis, hareketler, faturalar, _ = veri
     sinif = Siniflandirici()

@@ -12,9 +12,9 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from asistan import banka, efatura, fis, hafiza, kontrol, olcum, rapor, sentetik, soru
+from asistan import banka, efatura, fis, hafiza, kontrol, nakit_tahmini, olcum, rapor, sentetik, soru
 from asistan.kategoriler import KATEGORILER, kategori_adi, kisa_ad
-from asistan.metin import tl, tl_kisa
+from asistan.metin import donem_adi as ay_adi, tl, tl_kisa
 from asistan.oneri import KAYNAK_ADLARI
 from asistan.tahmin import Siniflandirici
 
@@ -57,8 +57,10 @@ def temel_model() -> Siniflandirici:
     return sinif
 
 
-def baslat(gecmis, hareketler, faturalar, anahtar, vkn, aciklama, sirket=""):
+def baslat(gecmis, hareketler, faturalar, anahtar, vkn, aciklama, sirket="", ayni_sirket=True):
     s.gecmis = gecmis
+    # Geçmiş başka bir şirketinse (yalnızca model eğitimi için) nakit tahmininde kullanılmaz
+    s.gecmis_ayni_sirket = ayni_sirket
     s.hareketler, s.faturalar, s.anahtar, s.vkn = hareketler, faturalar, anahtar, vkn
     s.veri_aciklama, s.sirket = aciklama, sirket or "Şirketiniz"
     s.manuel, s.cevaplar, s.sohbet = {}, {}, []
@@ -139,7 +141,8 @@ with st.sidebar:
                 gecmis = banka.oku(gecmis_dosya, etiketli=True) if gecmis_dosya else ornek_veri()[0]
                 faturalar = [efatura.oku(x.getvalue()) for x in xmls or []]
                 baslat(gecmis, banka.oku(banka_dosya), faturalar, None, vkn.strip(),
-                       aciklama=f"Yüklenen dosya: {banka_dosya.name}", sirket=sirket_adi.strip())
+                       aciklama=f"Yüklenen dosya: {banka_dosya.name}", sirket=sirket_adi.strip(),
+                       ayni_sirket=gecmis_dosya is not None)
             except Exception as e:  # Kullanıcıya anlaşılır hata göster
                 st.error(f"Dosya okunamadı: {e}")
     st.divider()
@@ -180,7 +183,7 @@ if "bilgi" in s:
 
 # st.tabs her cevaptan sonra ilk sekmeye döndüğü için seçimi hatırlayan bir menü kullanılıyor.
 SAYFALAR = ["Kayıt önerileri", "Müşteriye sor", "Faturalar", "Yevmiye fişleri", "Kontroller",
-            "Müşteri raporu", "Doğruluk", "Nasıl çalışır?"]
+            "Müşteri raporu", "Nakit tahmini", "Doğruluk", "Nasıl çalışır?"]
 sayfa = st.radio("Bölüm", SAYFALAR, horizontal=True, key="sayfa", label_visibility="collapsed",
                  format_func=lambda p: f"{p} ({sorulacak})" if p == "Müşteriye sor" else p)
 st.divider()
@@ -410,6 +413,84 @@ if sayfa == "Müşteri raporu":
     st.text_area("Özet metni", rapor.ozet_metni(s.sirket, donem_adi, nakit, gider, odenecek),
                  height=300, label_visibility="collapsed")
     st.caption("WhatsApp ya da e-postaya kopyalanabilir. Karşı taraf adları gizlilik için metne eklenmez.")
+
+# ---------------------------------------------------------------- Nakit tahmini
+if sayfa == "Nakit tahmini":
+    veri = nakit_tahmini.birlestir(s.gecmis if s.get("gecmis_ayni_sirket", True) else None, df)
+    try:
+        tahmin = nakit_tahmini.tahmin_et(veri)
+    except ValueError as hata:
+        st.info(f"{hata} Kendi dosyalarınızla çalışıyorsanız aynı şirketin geçmiş aylarına ait "
+                "etiketli hareketleri de yükleyin (kenar çubuğu: 'Geçmiş etiketli hareketler').")
+        tahmin = None
+
+    if tahmin:
+        hedef = ay_adi(tahmin["hedef_ay"])
+        st.subheader(f"{s.sirket} · {hedef} nakit akışı tahmini")
+        st.caption(f"{', '.join(ay_adi(a) for a in tahmin['kullanilan_aylar'])} hareketlerindeki rutin işlemlerden "
+                   f"hesaplandı. Müşteri cevabı bekleyen {sorulacak} hareket hesaba katılmadı.")
+
+        bakiyeler = s.hareketler.sort_values("tarih", kind="stable").get("bakiye")
+        baslangic = float(bakiyeler.dropna().iloc[-1]) if bakiyeler is not None and bakiyeler.notna().any() else None
+        egri = nakit_tahmini.bakiye_egrisi(tahmin, baslangic or 0.0)
+
+        t1, t2 = st.columns(2)
+        t3, t4 = st.columns(2)
+        t1.metric("Tahmini giriş (TL)", tl_kisa(tahmin["giris"]), help=f"{tl(tahmin['giris'])} TL")
+        t2.metric("Tahmini çıkış (TL)", tl_kisa(tahmin["cikis"]), help=f"{tl(tahmin['cikis'])} TL")
+        t3.metric("Net akış (TL)", ("+" if tahmin["net"] >= 0 else "") + tl_kisa(tahmin["net"]),
+                  help=f"Kötü senaryo: {tl(tahmin['net_kotu'])} TL · İyi senaryo: {tl(tahmin['net_iyi'])} TL")
+        if baslangic is not None:
+            t4.metric("Ay sonu bakiye (TL)", tl_kisa(egri["Tahmini bakiye"].iloc[-1]),
+                      help=f"Bu ayın son bakiyesi {tl(baslangic)} TL'den başlanarak hesaplandı.")
+        else:
+            t4.metric("Ay sonu bakiye", "Bilinmiyor", help="Ekstrede 'Bakiye' sütunu yoksa başlangıç bakiyesi bilinemez.")
+
+        ozet = nakit_tahmini.ozet_cumlesi(tahmin, baslangic, egri if baslangic is not None else None)
+        (st.warning if baslangic is not None and egri["Tahmini bakiye"].min() < 0 else st.info)(ozet)
+        st.caption(f"Senaryo aralığı: en kötü ayların tekrarı halinde net {tl(tahmin['net_kotu'])} TL, "
+                   f"en iyi ayların tekrarı halinde {tl(tahmin['net_iyi'])} TL.")
+
+        baslik = "Tahmini günlük bakiye" if baslangic is not None else "Ay başına göre birikimli değişim"
+        st.markdown(f"**{baslik}**")
+        cizgi = (alt.Chart(egri).mark_line(point=True, color="#3B6EA8")
+                 .encode(x=alt.X("Tarih:T", title=None, axis=alt.Axis(format="%d.%m")),
+                         y=alt.Y("Tahmini bakiye:Q", title="TL", axis=alt.Axis(format=",.0f")),
+                         tooltip=[alt.Tooltip("Tarih:T", format="%d.%m.%Y"),
+                                  alt.Tooltip("Tahmini bakiye:Q", format=",.2f")]))
+        sifir = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#C0504D", strokeDash=[4, 4]).encode(y="y:Q")
+        st.altair_chart((cizgi + sifir).properties(height=280), use_container_width=True)
+
+        st.markdown("**Kalem kalem tahmin**")
+        kalemler = tahmin["kalemler"]
+        st.dataframe(pd.DataFrame({
+            "Tür": kalemler["Tür"],
+            "Yön": kalemler["Yön"],
+            "Tahmin (TL)": kalemler["Tahmin"].abs().map(tl),
+            "Aralık (TL)": [f"{tl(min(abs(a), abs(b)))} – {tl(max(abs(a), abs(b)))}"
+                            for a, b in zip(kalemler["Kötü senaryo"], kalemler["İyi senaryo"])],
+            "Güven": kalemler["Güven"],
+            "Dayanak": kalemler["Dayanak"],
+        }), hide_index=True, use_container_width=True)
+        if tahmin["duzensiz"]:
+            st.caption("Düzensiz olduğu için tahmine katılmayanlar: " + ", ".join(tahmin["duzensiz"]))
+
+        with st.expander("Bu tahmin ne kadar güvenilir? (geçmişe dönük test)"):
+            test = nakit_tahmini.geriye_donuk_test(veri)
+            if test is None:
+                st.write("Geçmişe dönük test için en az 3 aylık veri gerekiyor.")
+            else:
+                st.write(f"Aynı yöntemle **{ay_adi(test['ay'])}** ayı, ondan önceki aylarla tahmin edildi ve "
+                         "gerçekleşenle karşılaştırıldı.")
+                g1, g2 = st.columns(2)
+                g1.metric("Giriş tahmininin sapması", f"%{test['giris_sapma'] * 100:.0f}",
+                          help=f"Tahmin {tl(test['tahmin']['giris'])} TL, gerçekleşen {tl(test['gercek_giris'])} TL")
+                g2.metric("Çıkış tahmininin sapması", f"%{test['cikis_sapma'] * 100:.0f}",
+                          help=f"Tahmin {tl(test['tahmin']['cikis'])} TL, gerçekleşen {tl(test['gercek_cikis'])} TL")
+                st.dataframe(tl_tablo(test["tablo"], ["Tahmin", "Gerçekleşen", "Fark"]),
+                             hide_index=True, use_container_width=True)
+                st.caption("Sapmanın büyük kısmı tutarı her ay değişen kalemlerden gelir (tedarikçi ödemeleri, "
+                           "tahsilatlar). Kira, SGK ve kredi gibi sabit kalemler neredeyse tam tutar.")
 
 # ---------------------------------------------------------------- Doğruluk
 if sayfa == "Doğruluk":

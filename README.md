@@ -49,6 +49,10 @@ Bunlara ek olarak:
   (hatalı VKN, mükerrer fatura, faturası eşleşmeyen ödemeler).
 - **Müşteri raporu:** İşletme sahibine aylık özet: para nereye gitti, nereden geldi, ay içi nakit akışı, en büyük
   giderler ve WhatsApp/e-postaya yapıştırılabilir özet metni.
+- **Gelecek ayın nakit tahmini:** Rutin işlemlerden (kira, maaş, tahsilat, POS...) bir sonraki ayın giriş/çıkış
+  tahmini, kötü/iyi senaryo aralığı ve günlük bakiye eğrisi. Bakiyenin eksiye düşeceği gün varsa uyarır.
+  Geçmişe dönük testle ne kadar isabetli olduğu ölçülür (örnek veride Kasım tahmini: çıkışlarda ~%7,
+  girişlerde ~%21 sapma).
 
 ## Çalıştırma
 
@@ -85,6 +89,7 @@ asistan/
   hafiza.py             Öğrenilen cevapların kalıcı kaydı
   kontrol.py            KDV özeti, Ba-Bs listesi ve tutarsızlık bulguları
   rapor.py              Müşteriye aylık özet rapor
+  nakit_tahmini.py      Gelecek ayın nakit akışı tahmini ve geçmişe dönük test
 tests/                  Otomatik testler
 veri/ornek/             Üretilen örnek veri (uygulama ilk açılışta oluşturur)
 ```

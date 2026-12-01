@@ -109,6 +109,29 @@ Aynı veriden işletme sahibine aylık özet çıkar: giriş/çıkış, türlere
 ve en büyük giderler. Özet metni karşı taraf adı içermez (gizlilik). Fikir şu: muhasebeci ek iş yapmadan
 müşterisine "katma değer" sunabilir ve bu, ücret pazarlığında elini güçlendirir.
 
+## 10. Gelecek ayın nakit tahmini (`nakit_tahmini.py`)
+
+Geçmiş ayların ve bu ayın sınıflandırılmış hareketleri işlem türüne göre aylık toplanır. Son 3 ayın en az 2'sinde
+görülen türler "rutin" sayılır.
+
+| Tür | Yöntem | Neden |
+|---|---|---|
+| Sabit giderler (kira, maaş, SGK, kredi) | Son ayın tutarı | Kira değişmez; maaşta yeni işe giren varsa son ay en güncel bilgidir |
+| Değişkenler (tahsilat, POS, tedarikçi, faturalar...) | Son 3 ayın ortalaması | Her ay dalgalanır, ortalama en makul tahmindir |
+
+- **Senaryolar:** Her türün en kötü ve en iyi ayı tekrar ederse ne olur? İkisi tahminin aralığını verir.
+- **Güven:** Tür her ay görülüyor ve aylar arası oynaklık %10'un altındaysa "Yüksek", %35'in altındaysa "Orta".
+- **Günlük bakiye:** Her tür genelde ödendiği güne yerleştirilir (hafta sonuysa sonraki iş günü); ayda 4'ten fazla
+  olanlar (POS, banka masrafı) iş günlerine eşit dağıtılır. Ekstredeki son bakiyeden başlanarak her günün bakiyesi
+  hesaplanır; eksiye düşen gün varsa uyarı verilir.
+- **Geriye dönük test:** Aynı yöntemle son ay, ondan önceki aylarla tahmin edilip gerçekleşenle karşılaştırılır.
+  Örnek veride sabit kalemler (kira, SGK, kredi) neredeyse tam tuttu; sapmanın çoğu tedarikçi ödemeleri ve
+  tahsilatlardan geldi.
+
+**Neden ARIMA, Prophet gibi bir zaman serisi modeli değil?** Elimizde yalnızca 3–4 aylık veri var; bu kadar az
+veriyle karmaşık modeller güvenilir sonuç vermez. Ayrıca muhasebeci "bu rakam nereden çıktı?" sorusuna cevap
+verebilmeli. Veri biriktikçe (12 ay ve üzeri) mevsimselliği yakalayan bir model eklenebilir.
+
 ## Mülakatta sorulabilecekler
 
 - *Neden önce kural, sonra model?* Kurallar kesin ve açıklanabilir; modele yalnızca kuralların çözemediği

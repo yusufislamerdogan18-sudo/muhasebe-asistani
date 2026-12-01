@@ -70,6 +70,9 @@ def oku(dosya, etiketli: bool = False) -> pd.DataFrame:
         "aciklama": ham[aciklama_s].fillna("").astype(str).str.strip(),
         "tutar": tutar.astype(float).round(2),
     })
+    bakiye_s = _bul(sutunlar, ["BAKIYE"])
+    if bakiye_s:  # Varsa ay sonu bakiyesi nakit tahmininde başlangıç noktası olur
+        df["bakiye"] = ham[bakiye_s].map(tutar_cevir).astype(float).round(2)
     if etiketli:
         kat_s = _bul(sutunlar, ["KATEGORI"])
         if not kat_s:
